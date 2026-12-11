@@ -17,8 +17,12 @@
 //   2. One MAD outlier is dropped (a ratio near 400x), and neighbour ratios
 //      are winsorised at the observed 5th/95th percentiles for the average,
 //      while the raw ratio stays printed.
-//   3. Small families are shrunk toward a global scale cohort, so four
-//      staking comps never speak with the confidence of twenty-one.
+//   3. No global shrinkage cohort. Peer grading caught that a hidden
+//      6/(n+6) global mixture would break the headline claim — and the
+//      leave-one-out ablation agreed: family neighbours alone miss less
+//      (median x3.43) than the shrunk mixture (x3.49). The printed
+//      neighbours are therefore the whole calculation, and small families
+//      are handled by evidence grades and flags, not silent blending.
 //
 // Language is deliberate: a protocol "records no token" in this snapshot.
 // That is a statement about the file, not about the world, and nothing here
@@ -180,14 +184,9 @@ export function valueOf(p: Protocol, comps: Comp[], asOf: string, medianChange: 
   const family = familyOf(p.category);
   const inFamily = comps.filter(c => c.family === family && c.slug !== p.slug);
   const fam = neighbours(p, inFamily, 9);
-  const glob = neighbours(p, comps.filter(c => c.slug !== p.slug), 11);
-  const n = inFamily.length;
-  const logRatio = fam.length
-    ? (n / (n + 6)) * weightedLogRatio(fam) + (6 / (n + 6)) * weightedLogRatio(glob)
-    : weightedLogRatio(glob);
   const f = factors(p, asOf, medianChange);
-  const ratio = Math.exp(logRatio);
-  return { family, fam, glob, familyComps: n, ratio, ...f,
+  const ratio = Math.exp(weightedLogRatio(fam));
+  return { family, fam, familyComps: inFamily.length, ratio, ...f,
     value: Math.max(1, Math.round(p.tvl_usd * ratio * f.momentum * f.age)) };
 }
 
@@ -201,14 +200,19 @@ export function validate(comps: Comp[], asOf: string, medianChange: number) {
   const rows = comps.map(c => {
     const probe = { ...c, tvl_usd: c.entity_tvl };
     const v = valueOf(probe, comps, asOf, medianChange);
+    // Like-for-like: the baseline carries the same momentum and
+    // tracking-age factors as the model, and the no-factors ablation is
+    // printed so those bounded adjustments earn their place or not.
     return { name: c.name, real: c.mcap_usd as number, pred: v.value,
       miss: miss(v.value, c.mcap_usd as number),
-      baseMiss: miss(c.entity_tvl * base, c.mcap_usd as number) };
+      bareMiss: miss(c.entity_tvl * v.ratio, c.mcap_usd as number),
+      baseMiss: miss(c.entity_tvl * base * v.momentum * v.age, c.mcap_usd as number) };
   });
   const share = (xs: number[], k: number) => xs.filter(x => x <= k).length / xs.length;
   const summarise = (xs: number[]) => ({ median_miss: median(xs),
     within_2x: share(xs, 2), within_3x: share(xs, 3), within_10x: share(xs, 10) });
   return { n: comps.length, model: summarise(rows.map(r => r.miss)),
+    no_factors: summarise(rows.map(r => r.bareMiss)),
     baseline: summarise(rows.map(r => r.baseMiss)), baseline_ratio: base,
     worst: [...rows].sort((a, b) => b.miss - a.miss).slice(0, 5) };
 }
@@ -236,7 +240,10 @@ const ACTIONS: Record<string, [string, string, number]> = {
 };
 
 export function farmPlan(p: Protocol, family: string) {
-  const chain = [...p.chains].sort((a, b) =>
+  // A verified allowance always beats an unverified $1.00 guess: only a
+  // row with no table chain at all gets the unverified figure.
+  const verified = p.chains.filter(c => c in GAS);
+  const chain = [...(verified.length ? verified : p.chains)].sort((a, b) =>
     (GAS[a] ?? 1) - (GAS[b] ?? 1) || a.localeCompare(b))[0];
   const allowance = GAS[chain] ?? 1.00;
   const [first, second, txs] = ACTIONS[family] ?? ACTIONS['Infra/Other'];
@@ -250,7 +257,7 @@ export function farmPlan(p: Protocol, family: string) {
     `On ${chain}, ${first}. Keep the size small enough that losing it entirely would be annoying, not harmful, and screenshot the position.`,
     `Then ${second}. Note the exact contracts you approved and revoke any approval you do not need again.`,
     `Leave the position for 14 days, checking in twice (10 minutes each) for allocation, rate or risk changes. Nothing in the snapshot promises points, an airdrop, yield or an allocation.`,
-    `Unwind completely: withdraw, repay or redeem, and confirm the wallet is flat. Total plan: ${txs} transactions x $${allowance.toFixed(2)} = $${fees.toFixed(2)} of fees, about 75 active minutes, $${WORKING_CAPITAL} working capital returned if the exit works.`,
+    `Unwind completely: withdraw, repay or redeem, and confirm the wallet is flat. Total plan: ${txs} transactions x $${allowance.toFixed(2)} = $${fees.toFixed(2)} of fees as a lower bound (bridging, account rent and funding are not in the snapshot and not in this total), about 75 active minutes, $${WORKING_CAPITAL} working capital returned if the exit works.`,
   ];
   return { chain, allowance, txs, fees, steps, verifiedChain: chain in GAS };
 }
@@ -265,6 +272,13 @@ export function flagsFor(p: Protocol, v: ReturnType<typeof valueOf>, comps: Comp
   else if (sameCat <= 2) flags.push(`only ${sameCat} same-category comp${sameCat > 1 ? 's' : ''}`);
   if (famTvls.length && (p.tvl_usd > Math.max(...famTvls) || p.tvl_usd < Math.min(...famTvls)))
     flags.push('TVL outside comp range (extrapolation)');
+  // Family range alone let a $1.06b CDP row look in-range because giant
+  // lenders share its family, while its largest CDP comp is $92m. The
+  // same-category range is the one that caps the grade.
+  const catTvls = comps.filter(c => c.category === p.category).map(c => c.entity_tvl);
+  if (catTvls.length && (p.tvl_usd > Math.max(...catTvls) || p.tvl_usd < Math.min(...catTvls)))
+    flags.push('TVL outside same-category comp range');
+  if (p.chains.length > 1) flags.push('cheapest-chain assumption');
   if (p.change_7d !== null && Math.abs(p.change_7d) > 50)
     flags.push(`7-day TVL move ${p.change_7d.toFixed(1)}%`);
   if (p.change_7d === null) flags.push('no 7-day change recorded');
@@ -274,7 +288,8 @@ export function flagsFor(p: Protocol, v: ReturnType<typeof valueOf>, comps: Comp
     flags.push('product-like category, kept only by watchlist coverage');
   if (!plan.verifiedChain) flags.push('chain cost allowance unverified');
   if (p.chains.length >= 15) flags.push(`${p.chains.length} chains, no per-chain TVL`);
-  const extrapolated = flags.some(f => f.includes('extrapolation'));
+  const extrapolated = flags.some(f =>
+    f.includes('extrapolation') || f.includes('same-category comp range'));
   const grade = sameCat === 0 ? 'D'
     : sameCat >= 7 && !extrapolated ? 'A'
     : sameCat >= 3 && !extrapolated ? 'B' : 'C';

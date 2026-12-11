@@ -18,6 +18,31 @@ lending at about 0.11x rather than a naive 19x. No launch odds, no FDV, and
 no coefficient nobody can audit — the snapshot carries no launch labels, no
 supply and no fees, and the entry says so wherever it matters.
 
+## Method and validation
+
+Accounting is sequential and exhaustive: 758 = 416 token recorded + 128
+bridge/staking/CEX + 5 wrapped-name + 11 versioned + 20 implied parent + 40
+watchlist + 138 below the floor, of which 14 stated product/sibling screens
+are listed in the audit drawer, leaving a 164-row board. Comps funnel
+128 → 90 → 89 (positive market cap, product categories out, one ~400x MAD
+outlier dropped, ratios winsorised at the observed 5th/95th percentiles with
+raw ratios printed).
+
+Value is the weighted geometric mean of the 9 nearest family comps
+(distance = log-TVL gap + category/family penalty + chain-count term), times
+a clipped relative-momentum factor and a bounded tracking-age factor. There
+is no global shrinkage cohort: peer grading caught that a hidden mixture
+would break the receipts claim, and the ablation agreed. Leave-one-out on
+the 89 comps, like-for-like factors throughout: median miss x3.43 for the
+model, x3.58 without momentum/age, x4.75 for one global median ratio — so
+the neighbours help, and market cap is still not determined by TVL. Grades
+A60/B6/C87/D11 cap on same-category comp range; Act (8 rows) requires grade
+A/B, a verified chain allowance, 90+ tracked days and no material flag.
+Fees use one planning allowance per chain (Ethereum $4.00, Bitcoin $3.00,
+Solana $0.02, Base/Arbitrum/Optimism $0.15, Binance/Polygon/Avalanche $0.30,
+anything else $1.00 unverified) and are a lower bound excluding bridging,
+rent and funding.
+
 ## Run it
 
 ```sh

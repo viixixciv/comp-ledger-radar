@@ -48,10 +48,16 @@ const valued = candidates.map(p => {
 // Action is a budgeting label, not a launch claim: act first where the
 // analog value is large AND the neighbours actually support it. A big
 // number on grade-D evidence is a thing to verify, not to fund.
+// Act is a budget label, so its gate is strict: grade A/B, a verified
+// chain allowance, at least 90 tracked days, and no material flag (the
+// cheapest-chain assumption is disclosed on every multi-chain row and is
+// the only flag Act tolerates). Grade C/D is Verify however large the
+// number — a big analog on one comp is a thing to check, not to fund.
 const actionOf = (r: typeof valued[number]) =>
   (r.f.grade === 'A' || r.f.grade === 'B') && r.v.value >= 8_000_000 &&
-    !r.f.flags.some(x => x.includes('7-day TVL move')) ? 'Act'
-  : r.v.value >= 4_000_000 && r.f.grade !== 'D' ? 'Watch' : 'Verify';
+    r.plan.verifiedChain && (r.v.ageDays ?? 0) >= 90 &&
+    !r.f.flags.some(x => x !== 'cheapest-chain assumption') ? 'Act'
+  : (r.f.grade === 'A' || r.f.grade === 'B') && r.v.value >= 4_000_000 ? 'Watch' : 'Verify';
 
 const rows = valued.map((r, i) => ({
   slug: r.p.slug,
@@ -77,6 +83,7 @@ const rows = valued.map((r, i) => ({
     momentum_factor: round(r.v.momentum),
     tracking_age_factor: round(r.v.age),
     family_comps: r.v.familyComps,
+    farthest_neighbour_distance: round(Math.max(...r.v.fam.map(n => n.d)), 2),
     neighbour_ratio_iqr: r.iqr.map(x => x === null ? null : round(x, 6)),
     arithmetic: `TVL ${r.p.tvl_usd} x neighbour ratio ${round(r.v.ratio, 6)} x momentum ${round(r.v.momentum)} x tracking-age ${round(r.v.age)}`,
     neighbours: r.v.fam.map(n => ({

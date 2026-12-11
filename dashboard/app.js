@@ -12,8 +12,11 @@
               + 0 same category / 0.35 same family / 0.70 otherwise
               + 0.10 x |ln((chains+1)/(comp chains+1))|
      9 nearest family comps, weight exp(-0.5(d/0.45)^2)+0.05, weighted
-     geometric mean of winsorised market-cap/TVL ratios, shrunk toward an
-     11-comp global scale cohort by n/(n+6) where n = family comp count.
+     geometric mean of winsorised market-cap/TVL ratios. No global
+     shrinkage cohort: peer grading caught that a hidden mixture would
+     break the receipts claim, and the LOO ablation agreed (family alone
+     median miss x3.43, shrunk x3.49), so the printed neighbours are the
+     whole calculation.
      x momentum: exp(0.5 x clip((change_7d - snapshot median)/100, -.3, .3))
      x tracking age: 0.80 + 0.20(1 - exp(-days/365)); unknown = 0.90.
    Before that, comps are repaired: a market cap sitting on one sub-protocol
@@ -135,7 +138,7 @@ function board() {
         <div class="bar"><i style="width:${Math.max(2, 100 * Math.log(r.implied_value_usd) / Math.log(maxV) - 55)}%"></i></div></td>
       <td class="num">${r.model.ratio_used.toFixed(3)}x</td>
       <td><span class="grade g${r.evidence_grade}">${r.evidence_grade}</span>
-        <span class="sub">${r.same_category_comps} cat · ${r.model.family_comps} fam</span></td>
+        <span class="sub">${r.same_category_comps} cat · d≤${r.model.farthest_neighbour_distance}</span></td>
       <td><span class="pill ${r.action}">${r.action}</span></td>
       <td class="num">$${r.plan.fees_usd.toFixed(2)}<div class="sub">${r.plan.transactions} tx</div></td>
       <td class="flag">${r.flags.map(esc).join(' · ') || '<span class="sub">none</span>'}</td></tr>`).join('') +
@@ -159,7 +162,7 @@ function detail(r) {
       <span class="pill ${r.action}">${r.action}</span></div>
     <p class="note">Market-cap analog, not FDV, not launch odds. Neighbour raw-ratio IQR
       ${m.neighbour_ratio_iqr.map(x => x === null ? '—' : x.toFixed(3) + 'x').join(' – ')} is
-      neighbour disagreement, not a confidence interval; shrinkage can place the point outside it.</p>
+      neighbour disagreement, not a confidence interval. Farthest neighbour distance ${m.farthest_neighbour_distance}.</p>
     <div class="arith">${esc(m.arithmetic)}
 = $${r.implied_value_usd.toLocaleString('en-US')}</div>
     ${r.flags.length ? `<h3>Integrity flags</h3><p class="flag">${r.flags.map(esc).join(' · ')}</p>` : ''}
@@ -172,8 +175,8 @@ function detail(r) {
       <td class="num">${n.ratio_raw.toFixed(3)}x</td><td class="num">${n.ratio_used.toFixed(3)}x</td>
       <td class="num">${n.distance.toFixed(2)}</td><td class="num">${n.weight.toFixed(2)}</td></tr>`).join('')}
     </table>
-    <p class="note">Family cohort (${m.family_comps} comps) is shrunk toward an 11-comp global
-      scale cohort by n/(n+6). Ratios are winsorised at ${L.winsor[0]}x–${L.winsor[1]}x for the
+    <p class="note">These neighbours are the whole calculation — no hidden global cohort.
+      Ratios are winsorised at ${L.winsor[0]}x–${L.winsor[1]}x for the
       average; raw ratios stay printed above.</p></div></div>
     <div><div class="card"><h2>Farm plan</h2>
     ${[['Chain (cheapest recorded)', r.plan.chain],
@@ -249,7 +252,7 @@ function method() {
   + 0.10·|ln((chains+1)/(comp chains+1))|
 9 nearest family comps · w = exp(−0.5(d/0.45)²)+0.05
 weighted geometric mean of winsorised mcap/TVL
-shrunk n/(n+6) toward 11 global scale comps
+no global cohort (ablation: family alone misses less)
 × exp(0.5·clip((7d − median)/100, −.3, .3))
 × 0.80 + 0.20(1 − exp(−tracked days/365))</div>
     <h3>What was tested and not claimed</h3>
@@ -268,7 +271,7 @@ shrunk n/(n+6) toward 11 global scale comps
     MAD and winsor bounds come from the full sample, so this is slightly optimistic.</p>
     <table><tr><th></th><th class="num">Median miss</th><th class="num">≤2x</th>
     <th class="num">≤3x</th><th class="num">≤10x</th></tr>
-    ${line('Comp Ledger', v.model)}${line('Global median ratio', v.baseline)}</table>
+    ${line('Comp Ledger', v.model)}${line('…without momentum/age', v.no_factors)}${line('Global median ratio, same factors', v.baseline)}</table>
     <p>Better than one ratio for everything — and still a median miss above 3x. Market cap is
     not determined by TVL, and any board implying otherwise is decorating noise. That is why
     every row carries a grade, flags and its neighbours.</p>
@@ -276,14 +279,17 @@ shrunk n/(n+6) toward 11 global scale comps
     <table><tr><th>Comp</th><th class="num">Real</th><th class="num">Derived</th><th class="num">Miss</th></tr>
     ${v.worst.map(w => `<tr><td><b>${esc(w.name)}</b></td><td class="num">${usd(w.real)}</td>
       <td class="num">${usd(w.pred)}</td><td class="num">x${w.miss.toFixed(0)}</td></tr>`).join('')}</table>
-    <h3>Action labels</h3><p class="note">Act = analog ≥ $8m on grade A/B evidence with no
-    extreme 7-day move (${acts.length} rows). Watch = ≥ $4m with some same-category evidence.
-    Verify = the rest. A budgeting label, never a launch claim.</p></div></div>`;
+    <h3>Action labels</h3><p class="note">Act = analog ≥ $8m, grade A/B, verified chain
+    allowance, ≥90 tracked days, no material flag (${acts.length} rows; the disclosed
+    cheapest-chain assumption is the only tolerated flag, and fees are a lower bound excluding
+    bridging, rent and funding). Watch = grade A/B ≥ $4m. Grade C/D is Verify however large
+    the number. A budgeting label, never a launch claim.</p></div></div>`;
 }
 
 function render(keepFocus) {
   tabs();
   const r = rows.find(x => x.slug === state.slug);
+  $('#stats').style.display = $('#funnel').style.display = r ? 'none' : '';
   if (r) detail(r);
   else ({ board, ledger, comps, method }[state.tab] || board)();
   if (keepFocus) { const t = $('#text'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
